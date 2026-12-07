@@ -29,6 +29,18 @@ Against the arena's house bots (brawler, holder, hunter, random), 64 fixed-seed 
 81% wins for v4. Real ladder opponents are stronger — the bot is climbing from a 1200 start
 against bots rated up to ~2150, and every version is re-tested before upload.
 
+## Ranked record so far (8 Dec 2026, v8)
+
+- 9 ranked sets played (7 public ladder, 2 Payday December Cup), still accumulating
+  toward the 100-set mark.
+- Cup rating 1137 (rank 224/231); public version ratings 1122–1200 across v3–v8,
+  above house-starter (938).
+- Hardest lesson so far: a 3×MBT opponent (evenfall, ~1174) parked one tank behind the
+  centre building and held both flanks while my squad sat in the capture radius with no
+  line of sight — a 682–16160 hill-lock loss. v7/v8 fixed it with ring circumnavigation
+  around the centre, APC flank retakes, and scout retreats; the rematch closed to
+  13950–16180. Replays: https://battle.training/matches/scr_5a39e891e08b
+
 ## Watch it fight
 
 Replays are deterministic and re-simulated in the viewer: https://battle.training/watch
