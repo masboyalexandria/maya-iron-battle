@@ -13,8 +13,10 @@ let pass = null, cost = null;
 let fields = [], fieldEnemySpawn = null, fieldOwnSpawn = null;
 let objTiles = [], spawnTile = [0, 0], enemySpawnTile = [0, 0];
 let centreIdx = -1, centreOpensAt = 0;
+let ringFields = [], ringPts = [];
 let tracks = {}, unitState = {};
 let contestedSince = -1;
+let noContactSince = -1;
 let sayTick = -100;
 
 function dist(ax, ay, bx, by) { return Math.hypot(bx - ax, by - ay); }
@@ -166,6 +168,18 @@ globalThis.controller = {
     centreOpensAt = R.centreOpensAt || 0;
     let mw = -1;
     (h.objectives || []).forEach((o, i) => { if (o.weight > mw) { mw = o.weight; centreIdx = i; } });
+    // ring waypoints around the heavy objective for circumnavigation when LOS is blocked
+    ringFields = []; ringPts = [];
+    if (centreIdx >= 0 && h.objectives[centreIdx]) {
+      const co = h.objectives[centreIdx];
+      for (let k = 0; k < 8; k++) {
+        const a = (k / 8) * 2 * Math.PI;
+        const px = co.x + Math.cos(a) * co.radius * 0.8, py = co.y + Math.sin(a) * co.radius * 0.8;
+        const [tx, ty] = tileOf(px, py);
+        ringPts.push([px, py]);
+        ringFields.push(makeField(tx, ty));
+      }
+    }
     tracks = {}; unitState = {};
   },
 
@@ -210,7 +224,9 @@ globalThis.controller = {
       for (const c of o.contacts) if (c.kind !== "drone" && dist(c.x, c.y, centre.x, centre.y) <= centre.radius) enemyInCentre++;
     }
     const centreHeldByEnemy = centre && centre.owner === (1 - SIDE) && centre.state === "held";
-    if (centre && mineInCentre > 0 && enemyInCentre > 0) { if (contestedSince < 0) contestedSince = tick; } else contestedSince = -1;
+    if (centre && centre.state === "contested") { if (contestedSince < 0) contestedSince = tick; } else contestedSince = -1;
+    if (o.contacts.length === 0) { if (noContactSince < 0) noContactSince = tick; } else noContactSince = -1;
+    const blindLong = noContactSince >= 0 && tick - noContactSince > 160;
     const contestedLong = contestedSince >= 0 && tick - contestedSince > 140;
     // enemy flank held?
     let enemyFlankIdx = -1;
@@ -321,10 +337,9 @@ globalThis.controller = {
         const ob = objList[flankIdx];
         goalField = fields[flankIdx]; goalXY = [ob.x, ob.y];
         stopDist = Math.max(0, (ob.radius || 3 * FP) - FP);
-        if (myTarget && tDist < 16 * FP && (myTarget.kind === "mbt" || myTarget.kind === "missile")) {
-          // heavy armour on my flank: fall back to the group, don't die alone
-          const anchor = centre || ob;
-          goalXY = [anchor.x, anchor.y]; goalField = fields[centreIdx] || null; stopDist = 0;
+        if (myTarget && tDist < 21 * FP && (myTarget.kind === "mbt" || myTarget.kind === "missile")) {
+          // heavy armour on my flank: fall back toward our spawn side, don't die alone
+          goalField = fieldOwnSpawn; goalXY = [spawnTile[0] * FP, spawnTile[1] * FP]; stopDist = 8 * FP;
         } else if (myTarget && tDist < 13 * FP) {
           const a = angleTo(myTarget.x, myTarget.y, u.x, u.y);
           let kx = u.x + Math.cos(a / FULL * 2 * Math.PI) * 7 * FP, ky = u.y + Math.sin(a / FULL * 2 * Math.PI) * 7 * FP;
@@ -342,15 +357,31 @@ globalThis.controller = {
         const pushNow = tick >= centreOpensAt - 40;
         const stageDist = pushNow ? Math.max(0, centre.radius - FP) : centre.radius + 2 * FP;
         const insideCentre = dC <= centre.radius;
-        if (inFight && u.kind !== "scout" && (insideCentre || tDist <= gunRange * 0.8 || !pushNow)) {
+        if (contestedLong && enemyFlankIdx >= 0 && (u.kind === "apc" || u.kind === "engineer")) {
+          // centre stalemate + enemy scoring on a flank: go retake it (APC captures 2x)
+          goalField = fields[enemyFlankIdx]; goalXY = [objList[enemyFlankIdx].x, objList[enemyFlankIdx].y]; stopDist = 0;
+        } else if (centre.state === "contested" && !myTarget && u.kind !== "scout") {
+          // blind stalemate: circumnavigate the centre on ring waypoints until LOS opens
+          if (ringFields.length && (u.kind === "mbt" || u.kind === "apc")) {
+            if (st.ringIdx === undefined) { st.ringIdx = 0; st.ringSince = tick; }
+            const rp = ringPts[st.ringIdx];
+            if (dist(u.x, u.y, rp[0], rp[1]) < 2 * FP || tick - st.ringSince > 160) { st.ringIdx = (st.ringIdx + st.orbitDir + 8) % 8; st.ringSince = tick; }
+            goalField = ringFields[st.ringIdx]; goalXY = ringPts[st.ringIdx]; stopDist = 0;
+          } else {
+            goalField = fields[centreIdx]; goalXY = [centre.x, centre.y]; stopDist = 0;
+          }
+        } else if (blindLong && centre.owner === SIDE && centre.state === "held" && u.kind === "mbt") {
+          // we hold centre and see nobody: sweep the nearest enemy flank, APC keeps the centre
+          let bf = -1, bd2 = Infinity;
+          objList.forEach((ob, i) => { if (i !== centreIdx && ob.owner !== SIDE) { const d2 = dist(u.x, u.y, ob.x, ob.y); if (d2 < bd2) { bd2 = d2; bf = i; } } });
+          if (bf >= 0) { goalField = fields[bf]; goalXY = [objList[bf].x, objList[bf].y]; stopDist = 0; }
+          else { holdPos = true; faceAngle = angleTo(u.x, u.y, enemySpawnTile[0] * FP, enemySpawnTile[1] * FP); }
+        } else if (inFight && u.kind !== "scout" && (insideCentre || tDist <= gunRange * 0.8 || !pushNow)) {
           holdPos = true;
           faceAngle = angleTo(u.x, u.y, myTarget.x, myTarget.y);
         } else if (u.kind === "scout" && myTarget && tDist < 13 * FP) {
           const a = angleTo(myTarget.x, myTarget.y, u.x, u.y) + 700;
           goalXY = [u.x + Math.cos(a / FULL * 2 * Math.PI) * 7 * FP, u.y + Math.sin(a / FULL * 2 * Math.PI) * 7 * FP];
-        } else if (contestedLong && enemyFlankIdx >= 0 && (u.kind === "apc" || u.kind === "engineer")) {
-          // centre is a stalemate and the enemy scores on a flank: go retake it (APC captures 2x)
-          goalField = fields[enemyFlankIdx]; goalXY = [objList[enemyFlankIdx].x, objList[enemyFlankIdx].y]; stopDist = 0;
         } else if (dC <= stageDist && centreOpen) {
           if (contestedLong && u.kind === "mbt") {
             // orbit the centre to find a firing angle around the blocking cover
@@ -373,6 +404,12 @@ globalThis.controller = {
           if (u.kind === "mbt") { ox = centre.x + Math.cos(aE / FULL * 2 * Math.PI) * centre.radius * 0.45; oy = centre.y + Math.sin(aE / FULL * 2 * Math.PI) * centre.radius * 0.45; }
           else if (u.kind === "apc") { ox = centre.x + Math.cos(aO / FULL * 2 * Math.PI) * centre.radius * 0.5; oy = centre.y + Math.sin(aO / FULL * 2 * Math.PI) * centre.radius * 0.5; }
           goalField = fields[centreIdx]; goalXY = [ox, oy]; stopDist = pushNow ? 0 : stageDist;
+        }
+        // scout sweep: no contacts for a while — go find the enemy at the objectives
+        if (u.kind === "scout" && blindLong && centre.owner === SIDE) {
+          let bf = -1, bd2 = Infinity;
+          objList.forEach((ob, i) => { if (i !== centreIdx && ob.owner !== SIDE) { const d2 = dist(u.x, u.y, ob.x, ob.y); if (d2 < bd2) { bd2 = d2; bf = i; } } });
+          if (bf >= 0) { goalField = fields[bf]; goalXY = [objList[bf].x, objList[bf].y]; stopDist = 0; holdPos = false; }
         }
         // scout contest: deny enemy centre scoring by standing in the radius, far side from enemy guns
         if (u.kind === "scout" && centreOpen && enemyInCentre > 0 && mineInCentre === 0 && hpFrac > 0.35) {
