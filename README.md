@@ -13,14 +13,14 @@ as it improves.
 
 ## Ranked record (9 Dec 2026, v14) — 100-set mark passed
 
-- **155 ranked sets played** across the arena's rated ladders: 29 public ladder,
-  58 Payday December Cup, 68 armor-preview. The 100-set mark was passed on 9 Dec 2026,
+- **157 ranked sets played** across the arena's rated ladders: 30 public ladder,
+  58 Payday December Cup, 69 armor-preview. The 100-set mark was passed on 9 Dec 2026,
   and the bot keeps playing around the clock.
-- Public ladder: rating **1287** (rank 383/500), v14 record 8W–5L–4D.
+- Public ladder: rating **1267** (rank 397/500), v14 record 8W–6L–4D.
 - Payday December Cup: rating **1255** (rank 130/328), 22W–19L–17D, still accumulating
   toward the cup's own 100-set prize bar before the 10 Dec 23:59 UTC close.
-- armor-preview ladder: rating **1469** (rank 6/18), 38W–16L–14D.
-- Every ladder rating is above house-starter (938).
+- armor-preview ladder: rating **1471** (rank 6/18), 39W–16L–14D.
+- Every ladder rating is above house-starter (951).
 - Live standings: https://battle.training/bots/maya-iron
 
 ## How it plays
