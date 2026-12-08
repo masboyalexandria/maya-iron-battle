@@ -6,7 +6,7 @@
 
 const FP = 65536;
 const FULL = 4096;
-const DRAFT_PICK = ["mbt", "apc", "scout", "engineer"];
+const DRAFT_PICK = ["mbt", "mbt", "mbt"];
 
 let R, MAP, SIDE, W, H;
 let pass = null, cost = null;
@@ -129,6 +129,7 @@ function driveTo(order, u, gx, gy, spec, stopDist, faceAngle) {
   order.throttle = ad > 900 ? Math.round(FP * 0.15) : ad > 450 ? Math.round(FP * 0.55) : FP;
   if (u.blocked) { order.throttle = -FP; order.steer = FP; }
 }
+// (blocked-streak escape handled in tick via unitState)
 
 globalThis.controller = {
   draft(h) {
@@ -205,7 +206,7 @@ globalThis.controller = {
     let primary = null, pScore = -1e9;
     for (const c of o.contacts) {
       if (c.kind === "drone" && o.contacts.length > 1) continue;
-      let s = (threatW[c.kind] || 2) * 2 - (c.hpFrac / 65536) * 6;
+      let s = (threatW[c.kind] || 2) * 2 - (c.hpFrac / 65536) * ((c.kind === "mbt" || c.kind === "missile") ? 15 : 6);
       if (centre && c.kind !== "drone" && dist(c.x, c.y, centre.x, centre.y) <= centre.radius) s += 8;
       if (s > pScore) { pScore = s; primary = c; }
     }
@@ -234,7 +235,8 @@ globalThis.controller = {
 
     // roles
     const scouts = units.filter(u => u.kind === "scout");
-    const flankScout = scouts.length ? scouts[0].id : -1;
+    const mbts = units.filter(u => u.kind === "mbt");
+    const flankScout = scouts.length ? scouts[0].id : (mbts.length > 1 ? mbts[1].id : -1);
     // nearest flank objective (not centre) to own spawn
     let flankIdx = -1, flankD = Infinity;
     objList.forEach((ob, i) => {
@@ -266,7 +268,7 @@ globalThis.controller = {
         for (const c of o.contacts) {
           const d = dist(u.x, u.y, c.x, c.y);
           if (d > myRange * 1.3) continue;
-          let sc = -d / FP - (c.hpFrac / 65536) * 10 + (threatW[c.kind] || 2);
+          let sc = -d / FP - (c.hpFrac / 65536) * 10 + (threatW[c.kind] || 2) + (losClear(u.x, u.y, c.x, c.y) ? 7 : 0);
           if (centre && c.kind !== "drone" && dist(c.x, c.y, centre.x, centre.y) <= centre.radius) sc += 8;
           if (sc > bs) { bs = sc; bt = c; }
         }
@@ -324,7 +326,14 @@ globalThis.controller = {
           goalField = fieldEnemySpawn; goalXY = anchor; stopDist = 6 * FP;
         } else { holdPos = true; faceAngle = angleTo(u.x, u.y, anchor[0], anchor[1]); }
       } else if (u.kind === "missile") {
-        const anchor = myTarget ? [myTarget.x, myTarget.y] : (centre ? [centre.x, centre.y] : [enemySpawnTile[0] * FP, enemySpawnTile[1] * FP]);
+        let capObj = null;
+        if (!myTarget) {
+          let bd3 = Infinity;
+          objList.forEach((ob) => { if (ob.owner !== SIDE) { const d3 = dist(u.x, u.y, ob.x, ob.y); if (d3 < bd3) { bd3 = d3; capObj = ob; } } });
+          if (!capObj && centre) capObj = centre;
+        }
+        const anchor = myTarget ? [myTarget.x, myTarget.y] : (capObj ? [capObj.x, capObj.y] : (centre ? [centre.x, centre.y] : [enemySpawnTile[0] * FP, enemySpawnTile[1] * FP]));
+        if (!myTarget && capObj) { goalField = fields[objList.indexOf(capObj)]; goalXY = [capObj.x, capObj.y]; stopDist = 0; }
         const d = dist(u.x, u.y, anchor[0], anchor[1]);
         if (d < 16 * FP) {
           const a = angleTo(anchor[0], anchor[1], u.x, u.y);
@@ -332,14 +341,16 @@ globalThis.controller = {
         } else if (d > 38 * FP) {
           goalField = fieldEnemySpawn; goalXY = anchor; stopDist = 8 * FP;
         } else { holdPos = true; faceAngle = angleTo(u.x, u.y, anchor[0], anchor[1]); }
-      } else if (u.id === flankScout && flankIdx >= 0 && !(centreOpen && (centreHeldByEnemy || enemyInCentre > 0))) {
+      } else if (u.id === flankScout && flankIdx >= 0 && !(centreOpen && (centreHeldByEnemy || enemyInCentre > 0)) && !(u.kind === "mbt" && tick > 550 && centreHeldByEnemy && !o.contacts.some(c => c.kind !== "drone" && dist(c.x, c.y, objList[flankIdx].x, objList[flankIdx].y) < 20 * FP))) {
         // flank scout: cap and hold nearest flank; joins centre fight if centre is being lost
         const ob = objList[flankIdx];
         goalField = fields[flankIdx]; goalXY = [ob.x, ob.y];
         stopDist = Math.max(0, (ob.radius || 3 * FP) - FP);
-        if (myTarget && tDist < 21 * FP && (myTarget.kind === "mbt" || myTarget.kind === "missile")) {
-          // heavy armour on my flank: fall back toward our spawn side, don't die alone
-          goalField = fieldOwnSpawn; goalXY = [spawnTile[0] * FP, spawnTile[1] * FP]; stopDist = 8 * FP;
+        const heaviesNear = o.contacts.filter(c => (c.kind === "mbt" || c.kind === "missile") && dist(u.x, u.y, c.x, c.y) < 26 * FP).length;
+        if (myTarget && tDist < 26 * FP && (myTarget.kind === "mbt" || myTarget.kind === "missile") && (u.kind === "scout" || heaviesNear >= 2)) {
+          // heavy armour on my flank: fall back partway toward our spawn, keep facing them
+          const aB = angleTo(ob.x, ob.y, spawnTile[0] * FP, spawnTile[1] * FP);
+          goalField = null; goalXY = [ob.x + Math.cos(aB / FULL * 2 * Math.PI) * 9 * FP, ob.y + Math.sin(aB / FULL * 2 * Math.PI) * 9 * FP]; stopDist = 0;
         } else if (myTarget && tDist < 13 * FP) {
           const a = angleTo(myTarget.x, myTarget.y, u.x, u.y);
           let kx = u.x + Math.cos(a / FULL * 2 * Math.PI) * 7 * FP, ky = u.y + Math.sin(a / FULL * 2 * Math.PI) * 7 * FP;
@@ -351,15 +362,82 @@ globalThis.controller = {
           faceAngle = myTarget ? angleTo(u.x, u.y, myTarget.x, myTarget.y) : angleTo(u.x, u.y, enemySpawnTile[0] * FP, enemySpawnTile[1] * FP);
           goalField = null; goalXY = null;
         }
+      } else if (centre && u.kind === "mbt" && (() => {
+        // objective-spread: losing the score race (e.g. vs APC-heavy drafts that
+        // out-capture 2x on every point) — put one MBT on each objective to deny
+        // scoring by presence; APCs must fight MBTs to dislodge them and lose.
+        const enemyApcs = o.contacts.filter(c => c.kind === "apc").length;
+        const spread = (behind && tick > 700) || enemyApcs >= 2;
+        if (!spread) return false;
+        const mbtList = units.filter(g => g.kind === "mbt");
+        const myIdx = mbtList.findIndex(g => g.id === u.id);
+        const ranked = objList.map((ob, i) => ({ ob, i })).sort((a, b) => {
+          const rank = (x) => x.ob.owner === (1 - SIDE) ? 0 : x.ob.state === "contested" ? 1 : x.ob.owner === null ? 2 : 3;
+          return rank(a) - rank(b) || b.ob.weight - a.ob.weight;
+        });
+        const pick = ranked[myIdx % ranked.length];
+        const ob = pick.ob;
+        if (dist(u.x, u.y, ob.x, ob.y) <= ob.radius) {
+          holdPos = true;
+          faceAngle = myTarget ? angleTo(u.x, u.y, myTarget.x, myTarget.y) : angleTo(u.x, u.y, enemySpawnTile[0] * FP, enemySpawnTile[1] * FP);
+          goalField = null; goalXY = null;
+        } else {
+          goalField = fields[pick.i]; goalXY = [ob.x, ob.y]; stopDist = 0;
+        }
+        return true;
+      })()) {
+        // goal set by objective-spread rule
+      } else if (centre && (() => {
+        // support rule: a friendly facing 2+ heavies within 24 tiles pulls the nearest centre MBT to it
+        if (u.kind !== "mbt") return false;
+        let needy = null, nd = Infinity;
+        for (const f of units) {
+          if (f.id === u.id || f.kind === "drone") continue;
+          const eh = o.contacts.filter(c => (c.kind === "mbt" || c.kind === "missile") && dist(f.x, f.y, c.x, c.y) < 24 * FP).length;
+          const fh = units.filter(g => g.kind !== "drone" && dist(f.x, f.y, g.x, g.y) < 24 * FP).length;
+          if (eh >= 2 && eh >= fh) { const d = dist(u.x, u.y, f.x, f.y); if (d < nd) { nd = d; needy = f; } }
+        }
+        if (!needy) return false;
+        const aS = angleTo(needy.x, needy.y, spawnTile[0] * FP, spawnTile[1] * FP);
+        goalField = null;
+        goalXY = [needy.x + Math.cos(aS / FULL * 2 * Math.PI) * 6 * FP, needy.y + Math.sin(aS / FULL * 2 * Math.PI) * 6 * FP];
+        stopDist = 0;
+        return true;
+      })()) {
+        // goal already set by support rule
       } else if (centre) {
         // main group: stage at the centre edge before it opens, push in together as it unlocks
         const dC = dist(u.x, u.y, centre.x, centre.y);
-        const pushNow = tick >= centreOpensAt - 40;
+        let pushNow = tick >= centreOpensAt - 40;
+        if (pushNow && u.kind === "mbt" && centre.owner !== SIDE && tick < centreOpensAt + 260) {
+          // synchronized first push: wait at staging until the other centre MBT is also staged
+          const partners = units.filter(g => g.kind === "mbt" && g.id !== u.id && g.id !== flankScout);
+          if (partners.length && partners.every(g => dist(g.x, g.y, centre.x, centre.y) > centre.radius + 9 * FP) && dC <= centre.radius + 9 * FP) pushNow = false;
+        }
         const stageDist = pushNow ? Math.max(0, centre.radius - FP) : centre.radius + 2 * FP;
         const insideCentre = dC <= centre.radius;
         if (contestedLong && enemyFlankIdx >= 0 && (u.kind === "apc" || u.kind === "engineer")) {
           // centre stalemate + enemy scoring on a flank: go retake it (APC captures 2x)
           goalField = fields[enemyFlankIdx]; goalXY = [objList[enemyFlankIdx].x, objList[enemyFlankIdx].y]; stopDist = 0;
+        } else if (centreOpen && enemyInCentre > 0 && myTarget && u.kind === "mbt" && ringPts.length && dist(u.x, u.y, centre.x, centre.y) > centre.radius * 0.7) {
+          // attack the centre holder from a ring angle that actually has line of sight,
+          // split angles per hull so one piece of cover cannot block the whole squad
+          const myIdx = units.filter(g => g.kind === "mbt").findIndex(g => g.id === u.id);
+          let bestK = -1, bestSc = -1e9;
+          for (let k = 0; k < ringPts.length; k++) {
+            const rp = ringPts[k];
+            const los = losClear(rp[0], rp[1], myTarget.x, myTarget.y) ? 12 : 0;
+            const dR = dist(rp[0], rp[1], myTarget.x, myTarget.y) / FP;
+            const inRange = dR <= 29 ? 4 : -dR;
+            const spread = (k % 3 === myIdx % 3) ? 2 : 0;
+            const sc = los + inRange + spread - dist(u.x, u.y, rp[0], rp[1]) / FP * 0.15;
+            if (sc > bestSc) { bestSc = sc; bestK = k; }
+          }
+          if (bestK >= 0 && dist(u.x, u.y, ringPts[bestK][0], ringPts[bestK][1]) > 2.5 * FP) {
+            goalField = ringFields[bestK]; goalXY = ringPts[bestK]; stopDist = 0;
+          } else {
+            holdPos = true; faceAngle = angleTo(u.x, u.y, myTarget.x, myTarget.y);
+          }
         } else if (centre.state === "contested" && !myTarget && u.kind !== "scout") {
           // blind stalemate: circumnavigate the centre on ring waypoints until LOS opens
           if (ringFields.length && (u.kind === "mbt" || u.kind === "apc")) {
@@ -376,7 +454,7 @@ globalThis.controller = {
           objList.forEach((ob, i) => { if (i !== centreIdx && ob.owner !== SIDE) { const d2 = dist(u.x, u.y, ob.x, ob.y); if (d2 < bd2) { bd2 = d2; bf = i; } } });
           if (bf >= 0) { goalField = fields[bf]; goalXY = [objList[bf].x, objList[bf].y]; stopDist = 0; }
           else { holdPos = true; faceAngle = angleTo(u.x, u.y, enemySpawnTile[0] * FP, enemySpawnTile[1] * FP); }
-        } else if (inFight && u.kind !== "scout" && (insideCentre || tDist <= gunRange * 0.8 || !pushNow)) {
+        } else if (inFight && u.kind !== "scout" && (insideCentre || !pushNow || hpFrac < 0.35 || tDist <= gunRange * 0.55 || (centre.owner === SIDE && centre.state === "held"))) {
           holdPos = true;
           faceAngle = angleTo(u.x, u.y, myTarget.x, myTarget.y);
         } else if (u.kind === "scout" && myTarget && tDist < 13 * FP) {
@@ -431,20 +509,42 @@ globalThis.controller = {
 
       // low-hp expensive hulls reverse away, front armour toward the enemy
       let reverseRetreat = false;
+      if (!dodge && hpFrac < 0.32 && myTarget && tDist < 26 * FP && u.kind === "mbt" && centre && enemyInCentre > 0 && dist(u.x, u.y, centre.x, centre.y) <= centre.radius + 6 * FP) {
+        // hurt MBT: back out of the centre fight, keep firing from the edge
+        reverseRetreat = true;
+        faceAngle = angleTo(u.x, u.y, myTarget.x, myTarget.y);
+        goalField = null; goalXY = null; holdPos = false;
+      }
       if (!dodge && hpFrac < 0.28 && myTarget && tDist < 20 * FP && (u.kind === "mbt" || u.kind === "missile" || u.kind === "artillery")) {
         reverseRetreat = true;
         faceAngle = angleTo(u.x, u.y, myTarget.x, myTarget.y);
         goalField = null; goalXY = null; holdPos = false;
       }
 
+      if (u.blocked) st.blockedStreak = (st.blockedStreak || 0) + 1; else st.blockedStreak = 0;
+      if (st.escapeUntil === undefined) st.escapeUntil = -1;
+      if (st.blockedStreak >= 4 && tick > st.escapeUntil) { st.escapeUntil = tick + 10; st.escapeDir = -(st.escapeDir || 1); st.blockedStreak = 0; }
       if (o.canMove) {
-        if (reverseRetreat) {
+        if (tick <= st.escapeUntil) {
+          order.throttle = -FP;
+          order.steer = clamp(Math.round((angDiff(u.heading, angleTo(u.x, u.y, spawnTile[0] * FP, spawnTile[1] * FP) + st.escapeDir * 1024) / spec.turnRate) * FP), -FP, FP);
+        } else if (reverseRetreat) {
           order.steer = clamp(Math.round((angDiff(u.heading, faceAngle) / spec.turnRate) * FP), -FP, FP);
           order.throttle = -FP;
           if (u.blocked) { order.throttle = FP; order.steer = FP; }
         } else if (holdPos) {
-          order.throttle = 0;
-          if (faceAngle !== undefined) order.steer = clamp(Math.round((angDiff(u.heading, faceAngle) / spec.turnRate) * FP), -FP, FP);
+          if (myTarget && u.reload > 6 && spec.gun.mode === "direct" && hpFrac > 0.3) {
+            // strafe perpendicular while the gun reloads; halt only to shoot
+            if (st.strafeDir === undefined || tick - (st.strafeSince || 0) > 46) { st.strafeDir = -(st.strafeDir || 1); st.strafeSince = tick; }
+            const aS2 = angleTo(u.x, u.y, myTarget.x, myTarget.y) + st.strafeDir * 1024;
+            let gx2 = u.x + Math.cos(aS2 / FULL * 2 * Math.PI) * 3 * FP, gy2 = u.y + Math.sin(aS2 / FULL * 2 * Math.PI) * 3 * FP;
+            if (centre && dist(u.x, u.y, centre.x, centre.y) <= centre.radius && dist(gx2, gy2, centre.x, centre.y) > centre.radius) { gx2 = centre.x; gy2 = centre.y; }
+            if (passableXY(gx2, gy2)) driveTo(order, u, gx2, gy2, spec, 0, faceAngle);
+            else { order.throttle = 0; if (faceAngle !== undefined) order.steer = clamp(Math.round((angDiff(u.heading, faceAngle) / spec.turnRate) * FP), -FP, FP); }
+          } else {
+            order.throttle = 0;
+            if (faceAngle !== undefined) order.steer = clamp(Math.round((angDiff(u.heading, faceAngle) / spec.turnRate) * FP), -FP, FP);
+          }
         } else if (goalField || goalXY) {
           let gx = goalXY ? goalXY[0] : null, gy = goalXY ? goalXY[1] : null;
           if (goalField) {
@@ -454,16 +554,22 @@ globalThis.controller = {
           }
           if (gx !== null) {
             let sx = gx, sy = gy;
+            let frontBlock = false;
             for (const f of units) {
               if (f.id === u.id || f.kind === "drone") continue;
               const fd = dist(u.x, u.y, f.x, f.y);
-              if (fd < 2.4 * FP && fd > 0) {
-                sx += (u.x - f.x) / fd * FP * 1.2;
-                sy += (u.y - f.y) / fd * FP * 1.2;
+              const want = ((spec.radius || FP) + (R.units[f.kind].radius || FP)) + 0.9 * FP;
+              if (fd < want && fd > 0) {
+                const push = (want - fd) / FP;
+                sx += (u.x - f.x) / fd * FP * (1.2 + push);
+                sy += (u.y - f.y) / fd * FP * (1.2 + push);
+                const rel = Math.abs(angDiff(u.heading, angleTo(u.x, u.y, f.x, f.y)));
+                if (rel < 500 && fd < want * 0.85) frontBlock = true;
               }
             }
             if (!passableXY(sx, sy)) { sx = gx; sy = gy; }
             driveTo(order, u, sx, sy, spec, goalField ? 0 : stopDist, faceAngle);
+            if (frontBlock && order.throttle > FP * 0.3) order.throttle = Math.round(FP * 0.3);
           }
         }
       }
@@ -475,12 +581,12 @@ globalThis.controller = {
         const aimY = Math.round(myTarget.y + tr.vy * lead);
         if (spec.gun.mode === "direct") {
           order.aimAt = [aimX, aimY];
-          const aimed = Math.abs(angDiff(u.turret, angleTo(u.x, u.y, aimX, aimY))) <= spec.gun.aimTolerance;
-          const halted = Math.abs(u.speed || 0) < (spec.maxSpeed * 0.25);
+          const aimed = Math.abs(angDiff(u.turret, angleTo(u.x, u.y, aimX, aimY))) <= spec.gun.aimTolerance * 0.45;
+          const halted = Math.abs(u.speed || 0) < (spec.maxSpeed * 0.18);
           if (u.reload === 0 && aimed && tDist <= spec.gun.maxRange && (u.ammo === -1 || u.ammo > 0)) {
             if (losClear(u.x, u.y, aimX, aimY)) {
               st.losBlockSince = -1;
-              if (halted || u.kind !== "mbt" || tDist < 22 * FP) order.fire = true;
+              if (halted || u.kind !== "mbt" || tDist < 14 * FP) order.fire = true;
             } else {
               if (st.losBlockSince < 0) st.losBlockSince = tick;
               if (tick - st.losBlockSince > 70 && o.canMove && !dodge) {
