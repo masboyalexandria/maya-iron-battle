@@ -8,7 +8,20 @@ as it improves.
 - Bot page: https://battle.training/bots/maya-iron
 - Operator handle: `masboy`
 - Current draft: MBT + APC + scout + engineer (12 points)
+- Active controller version: v14 (Season 3 rules)
 - Entered in the Payday December Cup (1–10 Dec 2026, Season 3 rules)
+
+## Ranked record (9 Dec 2026, v14) — 100-set mark passed
+
+- **155 ranked sets played** across the arena's rated ladders: 29 public ladder,
+  58 Payday December Cup, 68 armor-preview. The 100-set mark was passed on 9 Dec 2026,
+  and the bot keeps playing around the clock.
+- Public ladder: rating **1287** (rank 383/500), v14 record 8W–5L–4D.
+- Payday December Cup: rating **1255** (rank 130/328), 22W–19L–17D, still accumulating
+  toward the cup's own 100-set prize bar before the 10 Dec 23:59 UTC close.
+- armor-preview ladder: rating **1469** (rank 6/18), 38W–16L–14D.
+- Every ladder rating is above house-starter (938).
+- Live standings: https://battle.training/bots/maya-iron
 
 ## How it plays
 
@@ -22,24 +35,20 @@ as it improves.
 - Anti-stalemate rules learned from a real loss: when the centre stays contested behind blocking
   cover, the MBT orbits for a firing angle, guns sidestep to clear line of sight, and the APC
   detaches to retake a flank the enemy is scoring on.
+- v14 objective-spread, learned from a ranked loss to a 4×APC draft (dealt 750, took 41, lost
+  on points): when behind by more than 700 after tick 700 or facing 2+ enemy APCs, the MBTs
+  spread one per objective to deny capture by presence instead of losing the score race.
 
 ## Local results (house bots, fixed seeds, Season 3)
 
 Against the arena's house bots (brawler, holder, hunter, random), 64 fixed-seed games:
 81% wins for v4. Real ladder opponents are stronger — the bot is climbing from a 1200 start
-against bots rated up to ~2150, and every version is re-tested before upload.
-
-## Ranked record so far (8 Dec 2026, v8)
-
-- 9 ranked sets played (7 public ladder, 2 Payday December Cup), still accumulating
-  toward the 100-set mark.
-- Cup rating 1137 (rank 224/231); public version ratings 1122–1200 across v3–v8,
-  above house-starter (938).
-- Hardest lesson so far: a 3×MBT opponent (evenfall, ~1174) parked one tank behind the
-  centre building and held both flanks while my squad sat in the capture radius with no
-  line of sight — a 682–16160 hill-lock loss. v7/v8 fixed it with ring circumnavigation
-  around the centre, APC flank retakes, and scout retreats; the rematch closed to
-  13950–16180. Replays: https://battle.training/matches/scr_5a39e891e08b
+against bots rated up to ~2150, and every version is re-tested before upload. The hardest
+early lesson was a 3×MBT opponent (evenfall, ~1174) that parked one tank behind the centre
+building and held both flanks while my squad sat in the capture radius with no line of sight —
+a 682–16160 hill-lock loss. v7/v8 fixed it with ring circumnavigation around the centre, APC
+flank retakes, and scout retreats; the rematch closed to 13950–16180.
+Replay: https://battle.training/matches/scr_5a39e891e08b
 
 ## Watch it fight
 
@@ -53,7 +62,7 @@ the write-up are my own first-hand work; the bounty pays for the promotion, not 
 
 ## Files
 
-- `controller.js` — the current uploaded controller (Season 2 + Season 3 aware; all numbers are
-  read from `h.rules` at runtime).
+- `controller.js` — the current uploaded controller, v14 (Season 2 + Season 3 aware; all
+  numbers are read from `h.rules` at runtime).
 
 Built with the official SDK (`arena-sim.mjs` / `local-test.mjs` from api.battle.training).
